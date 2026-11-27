@@ -34,6 +34,8 @@ struct Item<T> {
     description: Option<Label>,
     checked: bool,
     stepped: bool,
+    // fork: photocraft-fork, "blend wheel setting".
+    wheel_by_setting: bool,
 }
 
 impl<T> Entry<T> {
@@ -50,6 +52,7 @@ impl<T> Entry<T> {
                 description: None,
                 checked: false,
                 stepped: true,
+                wheel_by_setting: false,
             })),
         }
     }
@@ -126,6 +129,23 @@ impl<T> Entry<T> {
             item.stepped = on;
         }
         self
+    }
+
+    /// Whether the wheel over a select stepping through its entries is up to the app's setting
+    /// (`set_wheel_steps_blend_modes`), not always on. Set on the entries of a blend mode list.
+    // fork: photocraft-fork, "blend wheel setting".
+    #[must_use]
+    pub fn wheel_by_setting(mut self, on: bool) -> Self {
+        if let Row::Item(item) = &mut self.row {
+            item.wheel_by_setting = on;
+        }
+        self
+    }
+
+    /// Whether the entry is one whose wheel stepping the app's setting decides ([`Entry::wheel_by_setting`]).
+    // fork: photocraft-fork, "blend wheel setting".
+    pub fn is_wheel_by_setting(&self) -> bool {
+        matches!(&self.row, Row::Item(item) if item.wheel_by_setting)
     }
 
     /// Whether the entry shows as the current choice.

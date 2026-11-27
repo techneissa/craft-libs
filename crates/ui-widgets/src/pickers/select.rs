@@ -21,6 +21,7 @@ use crate::layout_components::Row;
 use crate::list::{List, ListRow, ThumbAspect};
 use crate::menu::Menu;
 use crate::primitives::ContentPainterCx;
+use crate::runtime::commands::CommandAccess as _;
 use crate::runtime::env::Label;
 use crate::runtime::focus::FocusMove;
 use crate::runtime::overlay::CloseReason;
@@ -99,6 +100,19 @@ impl<'a> HeaderMenu<'a> {
     fn new(rows: impl FnMut(&mut Ui, &mut BodyCx<'_>) + 'a) -> Self {
         HeaderMenu(Box::new(rows))
     }
+}
+
+/// Whether the wheel over a select of blend modes (entries marked [`Entry::wheel_by_setting`]) steps the pick. On
+/// unless the app turned it off with [`set_wheel_steps_blend_modes`] for this window.
+// fork: photocraft-fork, "blend wheel setting".
+pub fn wheel_steps_blend_modes(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(egui::Id::unique("craft-select-wheel-steps-blend-modes"))).unwrap_or(true)
+}
+
+/// Sets what [`wheel_steps_blend_modes`] reads for the window of `ctx`; an app sets it every pass from its setting.
+// fork: photocraft-fork, "blend wheel setting".
+pub fn set_wheel_steps_blend_modes(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("craft-select-wheel-steps-blend-modes"), on));
 }
 
 /// A field that shows the picked entry and opens a listbox of all of them. A press, Enter, Space or Alt+Down opens the
@@ -381,7 +395,10 @@ impl<T: Value + 'static> Component for Select<'_, T> {
         // The wheel steps the pick over the field with the list open or closed, one stop a notch, down for a step
         // forward (as a combo box and a tab strip step); a run over the open list takes over the rows the keys
         // previewed. The end share of the gesture has no scroll and commits the run.
-        if let Some(wheel) = cx.take_wheel() {
+        // fork: photocraft-fork, "blend wheel setting": a blend list (`Entry::wheel_by_setting`) leaves the wheel to
+        // what scrolls it unless the app turned `wheel_steps_blend_modes` on.
+        let wheel_wanted = !self.entries.iter().any(Entry::is_wheel_by_setting) || wheel_steps_blend_modes(cx.command_ctx());
+        if let Some(wheel) = cx.take_wheel().filter(|_| wheel_wanted) {
             if matches!(wheel.phase, WheelPhase::End) {
                 cx.wheel_run(wheel.phase, None);
             } else if let StepResult::Set(along) =

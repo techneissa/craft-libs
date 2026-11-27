@@ -150,7 +150,8 @@ pub fn blend_entries<K: Clone>(modes: &[BlendKeyEntry<K>], label: impl Fn(&Blend
         if at > 0 && mode.shortcut.is_some_and(BlendShortcut::starts_group) {
             entries.push(Entry::separator());
         }
-        entries.push(Entry::new(mode.key.clone(), label(mode)));
+        // fork: photocraft-fork, "blend wheel setting": the wheel steps a blend list only when the app lets it.
+        entries.push(Entry::new(mode.key.clone(), label(mode)).wheel_by_setting(true));
     }
     entries
 }
