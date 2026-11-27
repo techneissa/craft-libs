@@ -67,6 +67,8 @@ pub enum LayersFooterAction {
     Style(String),
     /// fork: photocraft-fork, "the Layers footer takes one more button": a press on [`LayersFooterState::extra`].
     Extra,
+    /// fork: photocraft-fork, "the Layers footer takes more buttons": a press on button `i` of [`LayersFooterState::more`].
+    More(usize),
 }
 
 impl LayersFooterAction {
@@ -129,6 +131,10 @@ pub(super) fn show_footer<T: LayerTree>(ui: &mut Ui, cx: &PanelContext<'_, T>, w
     if let Some((name, label, enabled)) = &state.extra {
         actions.push(FooterAction::new(icon(name), craft_ui::runtime::env::Label::from(label.clone())).enabled(*enabled));
     }
+    // fork: photocraft-fork, "the Layers footer takes more buttons": after `extra`, in order.
+    for (name, label, enabled) in &state.more {
+        actions.push(FooterAction::new(icon(name), craft_ui::runtime::env::Label::from(label.clone())).enabled(*enabled));
+    }
     let out = FooterBar::actions(actions).show_footer(ui);
 
     let mut events = Vec::new();
@@ -138,7 +144,12 @@ pub(super) fn show_footer<T: LayerTree>(ui: &mut Ui, cx: &PanelContext<'_, T>, w
         events.extend(
             match at {
                 LINK => Some(LayersFooterAction::Link),
-                EXTRA => Some(LayersFooterAction::Extra),
+                EXTRA if state.extra.is_some() => Some(LayersFooterAction::Extra),
+                // fork: photocraft-fork, "the Layers footer takes more buttons": the buttons after `extra` (or after
+                // Link Layers when there is none).
+                at if at >= EXTRA + usize::from(state.extra.is_some()) => {
+                    Some(LayersFooterAction::More(at - EXTRA - usize::from(state.extra.is_some())))
+                }
                 MASK => Some(LayersFooterAction::AddMask { invert: mods.alt }),
                 GROUP => Some(LayersFooterAction::NewGroup { from_selection: group_selection, ask: mods.alt, below: mods.cmd }),
                 LAYER => Some(LayersFooterAction::NewLayer { ask: mods.alt, below: mods.cmd }),

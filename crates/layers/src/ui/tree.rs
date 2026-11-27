@@ -598,6 +598,10 @@ pub struct LayersFooterState {
     /// extra button after Link Layers; a press comes back as
     /// [`LayersFooterAction::Extra`](super::panel::LayersFooterAction::Extra). `None`: no extra button.
     pub extra: Option<(&'static str, String, bool)>,
+    /// fork: photocraft-fork, "the Layers footer takes more buttons": further buttons after `extra` (icon name, tooltip,
+    /// enabled), in order; a press on the `i`th comes back as
+    /// [`LayersFooterAction::More`](super::panel::LayersFooterAction::More)`(i)`. Empty: none.
+    pub more: Vec<(&'static str, String, bool)>,
 }
 
 impl LayersFooterState {
@@ -612,6 +616,7 @@ impl LayersFooterState {
             adjustment_menu: Vec::new(),
             style_menu: Vec::new(),
             extra: None,
+            more: Vec::new(),
         }
     }
 }
