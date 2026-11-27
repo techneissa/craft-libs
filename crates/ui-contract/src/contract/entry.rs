@@ -36,6 +36,10 @@ struct Item<T> {
     stepped: bool,
     // fork: photocraft-fork, "blend wheel setting".
     wheel_by_setting: bool,
+    // fork: photocraft-fork, "menu row shortcut and right-click item".
+    shortcut: Option<Label>,
+    // fork: photocraft-fork, "menu row shortcut and right-click item".
+    row_action: Option<(Label, String)>,
 }
 
 impl<T> Entry<T> {
@@ -53,6 +57,8 @@ impl<T> Entry<T> {
                 checked: false,
                 stepped: true,
                 wheel_by_setting: false,
+                shortcut: None,
+                row_action: None,
             })),
         }
     }
@@ -146,6 +152,45 @@ impl<T> Entry<T> {
     // fork: photocraft-fork, "blend wheel setting".
     pub fn is_wheel_by_setting(&self) -> bool {
         matches!(&self.row, Row::Item(item) if item.wheel_by_setting)
+    }
+
+    /// Shortcut text at the right end of the entry's row in a menu.
+    // fork: photocraft-fork, "menu row shortcut and right-click item".
+    #[must_use]
+    pub fn shortcut(mut self, text: impl Into<Label>) -> Self {
+        if let Row::Item(item) = &mut self.row {
+            item.shortcut = Some(text.into());
+        }
+        self
+    }
+
+    /// The shortcut text of [`Entry::shortcut`].
+    // fork: photocraft-fork, "menu row shortcut and right-click item".
+    pub fn shortcut_text(&self) -> Option<&Label> {
+        match &self.row {
+            Row::Item(item) => item.shortcut.as_ref(),
+            Row::Heading(_) | Row::Separator => None,
+        }
+    }
+
+    /// A right click on the entry's row in a menu opens a one-row menu showing `label`; running that row reports `tag`
+    /// (read it with `take_row_action`, in `craft-ui-widgets`' `menu`).
+    // fork: photocraft-fork, "menu row shortcut and right-click item".
+    #[must_use]
+    pub fn row_action(mut self, label: impl Into<Label>, tag: impl Into<String>) -> Self {
+        if let Row::Item(item) = &mut self.row {
+            item.row_action = Some((label.into(), tag.into()));
+        }
+        self
+    }
+
+    /// The label and tag of [`Entry::row_action`].
+    // fork: photocraft-fork, "menu row shortcut and right-click item".
+    pub fn row_action_of(&self) -> Option<(&Label, &str)> {
+        match &self.row {
+            Row::Item(item) => item.row_action.as_ref().map(|(label, tag)| (label, tag.as_str())),
+            Row::Heading(_) | Row::Separator => None,
+        }
     }
 
     /// Whether the entry shows as the current choice.

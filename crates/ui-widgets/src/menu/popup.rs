@@ -172,11 +172,38 @@ pub fn entry_rows<T>(ui: &mut Ui, entries: &[Entry<T>]) -> Option<usize> {
         if values && entry.is_checked() {
             row = row.default_stop();
         }
-        if row.show(ui).ran {
+        // fork: photocraft-fork, "menu row shortcut and right-click item".
+        if let Some(text) = entry.shortcut_text() {
+            row = row.shortcut(text.clone());
+        }
+        let shown = row.show(ui);
+        if shown.ran {
             ran = Some(at);
+        }
+        // fork: photocraft-fork, "menu row shortcut and right-click item": a right click opens a one-row menu.
+        if let Some((label, tag)) = entry.row_action_of() {
+            let mut run = false;
+            Menu::new(label.clone()).opened_by(&shown.response, Trigger::Context).show(ui, |ui, _| {
+                run = MenuItem::new(label.clone()).show(ui).ran;
+            });
+            if run {
+                ui.ctx().data_mut(|d| d.insert_temp(row_action_id(), tag.to_string()));
+            }
         }
     }
     ran
+}
+
+// fork: photocraft-fork, "menu row shortcut and right-click item".
+fn row_action_id() -> egui::Id {
+    egui::Id::NULL.with("craft-menu-row-action")
+}
+
+/// The tag of the row action a menu ran since the last call (see [`Entry::row_action`]); the app reads it after the pass
+/// that showed the menu.
+// fork: photocraft-fork, "menu row shortcut and right-click item".
+pub fn take_row_action(ctx: &egui::Context) -> Option<String> {
+    ctx.data_mut(|d| d.remove_temp::<String>(row_action_id()))
 }
 
 /// The value menu that hangs from `opener` and opens on a press of it: every row is a radio item, the checked entry

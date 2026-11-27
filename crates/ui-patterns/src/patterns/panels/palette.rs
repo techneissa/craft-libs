@@ -120,6 +120,9 @@ pub struct PaletteOutput {
     /// The disabled command of the active row Enter was pressed on in this pass: nothing ran and the palette stays
     /// open, its footer saying why. An app that closes the palette there and reports the reason itself reads it.
     pub refused: Option<CommandRef>,
+    // fork: photocraft-fork, "menu row shortcut and right-click item".
+    /// The command whose right-click row (`CommandPalette::row_action`) ran in this pass.
+    pub row_action: Option<CommandRef>,
 }
 
 impl crate::contract::Outcome for PaletteOutput {
@@ -180,6 +183,8 @@ pub struct CommandPalette<'a> {
     /// The command the user picked before for a typed text (or for a text it starts): it goes first among the matches.
     #[prop]
     learned: Option<&'a dyn Fn(&str) -> Option<CommandRef>>,
+    // fork: photocraft-fork, "menu row shortcut and right-click item".
+    row_action: Option<Label>,
     /// Where the search shows: a centred box or in place.
     #[prop]
     face: PaletteFace,
@@ -215,6 +220,7 @@ impl<'a> CommandPalette<'a> {
             uses: None,
             recents: Bind::kept(),
             learned: None,
+            row_action: None,
             face: PaletteFace::default(),
             look: FieldLook::Normal,
             placeholder: None,
@@ -222,6 +228,15 @@ impl<'a> CommandPalette<'a> {
             fallback: None,
             least_width: LeastWidth::Palette,
         }
+    }
+
+    /// A right click on a command's row opens a one-row menu showing `label`; running it reports the command in the
+    /// output's `row_action` and leaves the palette open.
+    // fork: photocraft-fork, "menu row shortcut and right-click item".
+    #[must_use]
+    pub fn row_action(mut self, label: impl Into<Label>) -> Self {
+        self.row_action = Some(label.into());
+        self
     }
 
     /// Puts `command` first in `recents`, once, keeping the newest `RECENT_KEPT`.
@@ -240,8 +255,9 @@ impl<'a> CommandPalette<'a> {
     }
 
     fn show_dialog(self, ui: &mut Ui) -> PaletteOutput {
-        let CommandPalette { label, entries, index, open, state, uses, mut recents, learned, placeholder, suggested, fallback, least_width, .. } =
-            self;
+        let CommandPalette {
+            label, entries, index, open, state, uses, mut recents, learned, row_action, placeholder, suggested, fallback, least_width, ..
+        } = self;
         let bound = RefCell::new(state);
         let shared = RefCell::new(None::<PaletteState>);
         let initial = RefCell::new(None::<PaletteState>);
@@ -328,6 +344,7 @@ impl<'a> CommandPalette<'a> {
                             index,
                             uses,
                             learned,
+                            row_action: row_action.as_ref(),
                             words: &words,
                             list_id,
                             suggested: suggested.as_ref(),
@@ -352,12 +369,21 @@ impl<'a> CommandPalette<'a> {
                 conclude(cx, &ctx, &chosen, &label, recent, &mut recents);
             });
         let closed = shown.output.closed;
-        PaletteOutput { response: shown.output.response, picked: chosen.picked, closed, fallback: chosen.fallback, query: chosen.query, refused: chosen.refused }
+        PaletteOutput {
+            response: shown.output.response,
+            picked: chosen.picked,
+            closed,
+            fallback: chosen.fallback,
+            query: chosen.query,
+            refused: chosen.refused,
+            row_action: chosen.row_action,
+        }
     }
 
     fn show_in_place(self, ui: &mut Ui) -> PaletteOutput {
-        let CommandPalette { label, entries, index, mut open, state: mut bound, uses, mut recents, learned, look, placeholder, suggested, fallback, .. } =
-            self;
+        let CommandPalette {
+            label, entries, index, mut open, state: mut bound, uses, mut recents, learned, row_action, look, placeholder, suggested, fallback, ..
+        } = self;
         let ctx = ui.ctx().clone();
         let env = Env::of(ui);
         let words = env.words::<PanelWords>();
@@ -428,6 +454,7 @@ impl<'a> CommandPalette<'a> {
                         index,
                         uses,
                         learned,
+                        row_action: row_action.as_ref(),
                         words: &words,
                         list_id,
                         suggested: suggested.as_ref(),
@@ -447,7 +474,15 @@ impl<'a> CommandPalette<'a> {
                 }
             });
         });
-        PaletteOutput { response: shown.output, picked: chosen.picked, closed, fallback: chosen.fallback, query: chosen.query, refused: chosen.refused }
+        PaletteOutput {
+            response: shown.output,
+            picked: chosen.picked,
+            closed,
+            fallback: chosen.fallback,
+            query: chosen.query,
+            refused: chosen.refused,
+            row_action: chosen.row_action,
+        }
     }
 }
 
@@ -463,6 +498,8 @@ struct Chosen {
     // fork: photocraft-fork, "palette learns typed text".
     query: String,
     refused: Option<CommandRef>,
+    // fork: photocraft-fork, "menu row shortcut and right-click item".
+    row_action: Option<CommandRef>,
 }
 
 /// What the list body reads, the same for both faces.
@@ -473,6 +510,8 @@ struct RowsInput<'a> {
     uses: &'a dyn Fn(&CommandRef) -> u32,
     // fork: photocraft-fork, "palette learns typed text".
     learned: Option<&'a dyn Fn(&str) -> Option<CommandRef>>,
+    // fork: photocraft-fork, "menu row shortcut and right-click item".
+    row_action: Option<&'a Label>,
     words: &'a PanelWords,
     list_id: Id,
     suggested: Option<&'a (Label, Vec<CommandRef>)>,
@@ -549,12 +588,23 @@ fn show_rows(
     if input.callout.is_none() {
         list = list.empty(input.words.palette_empty.clone());
     }
-    let events = list.show_items(ui, &source, &mut |key, _| rows[position(&listed.keys, *key)].row()).events;
+    let shown = list.show_items(ui, &source, &mut |key, _| rows[position(&listed.keys, *key)].row());
+    let events = shown.events;
     if bound {
         selection.lead = lead;
     }
     let mut chosen = Chosen::default();
     let command = |at: usize| input.entries.get(at).map(|entry| entry.command().clone());
+    // fork: photocraft-fork, "menu row shortcut and right-click item": a right click on a command's row.
+    if let (Some(label), Some(Line::Entry(at))) = (input.row_action, shown.menu.as_ref().map(|request| request.key)) {
+        let mut ran = false;
+        crate::menu::Menu::context(label.clone(), &shown.response).show(ui, |ui, _| {
+            ran = crate::menu::MenuItem::new(label.clone()).show(ui).ran;
+        });
+        if ran {
+            chosen.row_action = command(at);
+        }
+    }
     for event in events {
         match event {
             CollectionEvent::LeadMoved { key, .. } => selection.lead = Some(key),
@@ -691,7 +741,9 @@ fn listing(input: &RowsInput<'_>, query: &str, active: Option<usize>) -> (Vec<us
         return (keys, total);
     }
     // fork: photocraft-fork, "palette learns typed text": the command picked before for this text goes first.
-    if let Some(first) = input.learned.and_then(|learned| learned(query.trim())).and_then(|command| keys.iter().position(|at| *entries[*at].command() == command)) {
+    if let Some(first) =
+        input.learned.and_then(|learned| learned(query.trim())).and_then(|command| keys.iter().position(|at| *entries[*at].command() == command))
+    {
         let at = keys.remove(first);
         keys.insert(0, at);
     }

@@ -27,6 +27,6 @@ pub use popup::entry_rows;
 #[doc(hidden)]
 pub use popup::layer;
 pub(crate) use popup::pick_values_from;
-pub use popup::{Menu, MenuOutput, MenuPick, MenuRow, MenuStep, MenuStyle, menu_rows};
+pub use popup::{Menu, MenuOutput, MenuPick, MenuRow, MenuStep, MenuStyle, menu_rows, take_row_action};
 pub use search::{HelpEntry, SearchIndex, SearchWords, Synonyms, rank};
 pub use words::MenuWords;
