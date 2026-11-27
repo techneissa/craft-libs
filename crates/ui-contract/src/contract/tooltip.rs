@@ -210,7 +210,8 @@ pub(crate) fn run(core: &super::CxCore<'_>, input: TipIn<'_>) {
         rich: if part.is_some() { None } else { input.rich },
         spec,
         at_pointer: false,
-        wants_input: hovered,
+        // fork: photocraft-fork, "an open popup hides its component's tooltip": a window-tall list would sit under it.
+        wants_input: hovered && !overlay::popup_shown(&core.ctx, core.id),
         pressed: member_pressed.unwrap_or_else(|| core.press.phase.is_press()),
         subject,
         describes: subject.is_none().then_some(core.id),
