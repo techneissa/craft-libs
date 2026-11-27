@@ -281,7 +281,11 @@ pub fn tone_heights(bins: &[f32], scale: HistogramScale) -> Vec<f32> {
 
 /// The count at the top of the plot for one channel's bins.
 fn tone_top(bins: &[f32], scale: HistogramScale) -> f32 {
-    let tallest = bins.iter().copied().fold(0.0f32, f32::max);
+    // fork: photocraft-fork, "tone plots scale to the tallest level between the two ends": pure black and pure white
+    // often hold most of an image, so the ends run off the top instead of flattening every other level; with
+    // nothing between the ends the tallest end sets the scale.
+    let tallest = interior(bins).iter().copied().fold(0.0f32, f32::max);
+    let tallest = if tallest > 0.0 { tallest } else { bins.iter().copied().fold(0.0f32, f32::max) };
     let mut top = tallest.max(1.0) * 1.1;
     if scale == HistogramScale::Typical {
         let typical = typical(interior(bins).iter().copied());
@@ -342,17 +346,16 @@ pub fn outline(rect: Rect, heights: &[f32]) -> Vec<Pos2> {
     points
 }
 
-/// One mesh of vertical strips under `heights`: no anti-aliasing feather, so no seams between bins.
+/// One mesh of columns under `heights`, one per bin and as wide as its slot: a lone tall bin is as wide as any other,
+/// never a triangle joining bin centres. No anti-aliasing feather, so no seams between bins.
 pub fn tone_mesh(rect: Rect, heights: &[f32], color: Color32) -> Mesh {
+    // fork: photocraft-fork, "tone plots scale to the tallest level between the two ends" (a column per level).
     let mut mesh = Mesh::default();
-    for pair in outline(rect, heights).windows(2) {
-        let (a, b) = (pair[0], pair[1]);
-        let i = mesh.vertices.len() as u32;
-        for p in [pos2(a.x, rect.bottom()), a, b, pos2(b.x, rect.bottom())] {
-            mesh.colored_vertex(p, color);
-        }
-        mesh.add_triangle(i, i + 1, i + 2);
-        mesh.add_triangle(i, i + 2, i + 3);
+    let n = heights.len().max(1) as f32;
+    for (i, &h) in heights.iter().enumerate().filter(|(_, h)| **h > 0.0) {
+        let x = |k: f32| rect.left() + k / n * rect.width();
+        let top = rect.bottom() - h.min(1.0) * rect.height();
+        mesh.add_colored_rect(Rect::from_min_max(pos2(x(i as f32), top), pos2(x(i as f32 + 1.0), rect.bottom())), color);
     }
     mesh
 }
