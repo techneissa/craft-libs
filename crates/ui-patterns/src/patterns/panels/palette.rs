@@ -114,6 +114,9 @@ pub struct PaletteOutput {
     pub closed: Option<CloseReason>,
     /// The query the fallback row handed back, when the user picked it in this pass.
     pub fallback: Option<String>,
+    // fork: photocraft-fork, "palette learns typed text".
+    /// The text typed (trimmed) when the user picked `picked` in this pass; empty for none or when nothing was typed.
+    pub query: String,
     /// The disabled command of the active row Enter was pressed on in this pass: nothing ran and the palette stays
     /// open, its footer saying why. An app that closes the palette there and reports the reason itself reads it.
     pub refused: Option<CommandRef>,
@@ -173,6 +176,10 @@ pub struct CommandPalette<'a> {
     /// The commands last run, newest first.
     #[prop]
     recents: Bind<'a, Vec<CommandRef>>,
+    // fork: photocraft-fork, "palette learns typed text".
+    /// The command the user picked before for a typed text (or for a text it starts): it goes first among the matches.
+    #[prop]
+    learned: Option<&'a dyn Fn(&str) -> Option<CommandRef>>,
     /// Where the search shows: a centred box or in place.
     #[prop]
     face: PaletteFace,
@@ -207,6 +214,7 @@ impl<'a> CommandPalette<'a> {
             state: None,
             uses: None,
             recents: Bind::kept(),
+            learned: None,
             face: PaletteFace::default(),
             look: FieldLook::Normal,
             placeholder: None,
@@ -232,7 +240,8 @@ impl<'a> CommandPalette<'a> {
     }
 
     fn show_dialog(self, ui: &mut Ui) -> PaletteOutput {
-        let CommandPalette { label, entries, index, open, state, uses, mut recents, placeholder, suggested, fallback, least_width, .. } = self;
+        let CommandPalette { label, entries, index, open, state, uses, mut recents, learned, placeholder, suggested, fallback, least_width, .. } =
+            self;
         let bound = RefCell::new(state);
         let shared = RefCell::new(None::<PaletteState>);
         let initial = RefCell::new(None::<PaletteState>);
@@ -318,6 +327,7 @@ impl<'a> CommandPalette<'a> {
                             entries,
                             index,
                             uses,
+                            learned,
                             words: &words,
                             list_id,
                             suggested: suggested.as_ref(),
@@ -342,11 +352,11 @@ impl<'a> CommandPalette<'a> {
                 conclude(cx, &ctx, &chosen, &label, recent, &mut recents);
             });
         let closed = shown.output.closed;
-        PaletteOutput { response: shown.output.response, picked: chosen.picked, closed, fallback: chosen.fallback, refused: chosen.refused }
+        PaletteOutput { response: shown.output.response, picked: chosen.picked, closed, fallback: chosen.fallback, query: chosen.query, refused: chosen.refused }
     }
 
     fn show_in_place(self, ui: &mut Ui) -> PaletteOutput {
-        let CommandPalette { label, entries, index, mut open, state: mut bound, uses, mut recents, look, placeholder, suggested, fallback, .. } =
+        let CommandPalette { label, entries, index, mut open, state: mut bound, uses, mut recents, learned, look, placeholder, suggested, fallback, .. } =
             self;
         let ctx = ui.ctx().clone();
         let env = Env::of(ui);
@@ -417,6 +427,7 @@ impl<'a> CommandPalette<'a> {
                         entries,
                         index,
                         uses,
+                        learned,
                         words: &words,
                         list_id,
                         suggested: suggested.as_ref(),
@@ -436,7 +447,7 @@ impl<'a> CommandPalette<'a> {
                 }
             });
         });
-        PaletteOutput { response: shown.output, picked: chosen.picked, closed, fallback: chosen.fallback, refused: chosen.refused }
+        PaletteOutput { response: shown.output, picked: chosen.picked, closed, fallback: chosen.fallback, query: chosen.query, refused: chosen.refused }
     }
 }
 
@@ -449,6 +460,8 @@ struct WasOpen(bool);
 struct Chosen {
     picked: Option<CommandRef>,
     fallback: Option<String>,
+    // fork: photocraft-fork, "palette learns typed text".
+    query: String,
     refused: Option<CommandRef>,
 }
 
@@ -458,6 +471,8 @@ struct RowsInput<'a> {
     entries: &'a [HelpEntry],
     index: &'a SearchIndex,
     uses: &'a dyn Fn(&CommandRef) -> u32,
+    // fork: photocraft-fork, "palette learns typed text".
+    learned: Option<&'a dyn Fn(&str) -> Option<CommandRef>>,
     words: &'a PanelWords,
     list_id: Id,
     suggested: Option<&'a (Label, Vec<CommandRef>)>,
@@ -543,7 +558,10 @@ fn show_rows(
     for event in events {
         match event {
             CollectionEvent::LeadMoved { key, .. } => selection.lead = Some(key),
-            CollectionEvent::Activate(Line::Entry(at)) => chosen.picked = command(at),
+            CollectionEvent::Activate(Line::Entry(at)) => {
+                chosen.picked = command(at);
+                chosen.query = found.clone();
+            }
             CollectionEvent::Activate(Line::Fallback) => chosen.fallback = Some(found.clone()),
             CollectionEvent::Refused(Line::Entry(at)) => chosen.refused = command(at),
             _ => {}
@@ -671,6 +689,11 @@ fn listing(input: &RowsInput<'_>, query: &str, active: Option<usize>) -> (Vec<us
         keys.truncate(RECENT.max(FIRST_ROWS));
         let total = keys.len();
         return (keys, total);
+    }
+    // fork: photocraft-fork, "palette learns typed text": the command picked before for this text goes first.
+    if let Some(first) = input.learned.and_then(|learned| learned(query.trim())).and_then(|command| keys.iter().position(|at| *entries[*at].command() == command)) {
+        let at = keys.remove(first);
+        keys.insert(0, at);
     }
     let total = keys.len();
     let held = active.filter(|key| keys.iter().position(|at| at == key).is_some_and(|at| at >= RESULTS));
