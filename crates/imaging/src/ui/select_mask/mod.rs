@@ -48,7 +48,7 @@ pub(crate) mod stories;
 mod tools;
 mod words;
 
-pub use bar::{SelectMaskBar, SelectMaskBarOutput};
+pub use bar::{RefineHairControl, SelectMaskBar, SelectMaskBarOutput};
 pub use commands::SelectMaskCommands;
 pub use edits::{EditMode, ObjectTarget, RefineStroke, SelectMaskEdit, round_point};
 pub use panel::{OVERLAY_COLOR_KEY, SelectMaskPanel, SelectMaskPanelOutput};
@@ -224,6 +224,28 @@ pub enum SelectMaskEvent {
     /// The Overlay colour swatch was pressed: the app opens its colour picker (the request is keyed
     /// [`OVERLAY_COLOR_KEY`]) and answers with [`SelectMaskWorkspace::set_color`].
     PickColor(ColorRequest),
+    // fork: photocraft-fork, "Refine Hair in Select and Mask"
+    /// Refine Hair's button or Protect Subject box, with [`SelectMaskWorkspace::refine_hair`] on: the app records the edit with
+    /// [`SelectMaskWorkspace::perform`] when it is ready to (it may wait for its model first).
+    RefineHair(RefineHairEvent),
+}
+
+// fork: photocraft-fork, "Refine Hair in Select and Mask"
+/// What the Refine Hair controls ask of the app.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum RefineHairEvent {
+    /// Refine Hair was pressed: the band's `radius` (the Edge Detection radius) and Sample All Layers at the press.
+    Run {
+        /// The Edge Detection radius at the press.
+        radius: f64,
+        /// Sample All Layers at the press.
+        sample_all_layers: bool,
+    },
+    /// Stop was pressed while a run waited.
+    Stop,
+    /// The Protect Subject box was clicked: its new state.
+    Protect(bool),
 }
 
 /// What OK answers: the selection command and the settings.
@@ -328,6 +350,9 @@ pub struct SelectMaskWorkspace {
     remember: Option<SaveKey>,
     /// The stored settings were read (the first pass reads them: the context is not at hand in `new`).
     recalled: bool,
+    // fork: photocraft-fork, "Refine Hair in Select and Mask"
+    /// Refine Hair's controls, when the app turned it on.
+    hair: Option<RefineHairControl>,
 }
 
 impl SelectMaskWorkspace {
@@ -369,6 +394,7 @@ impl SelectMaskWorkspace {
             previewing: false,
             remember: open.remember,
             recalled: false,
+            hair: None,
         }
     }
 
@@ -450,6 +476,13 @@ impl SelectMaskWorkspace {
     /// Sets Sample All Layers.
     pub fn set_sample_all_layers(&mut self, on: bool) {
         self.options.sample_all_layers = on;
+    }
+
+    // fork: photocraft-fork, "Refine Hair in Select and Mask"
+    /// Turns Refine Hair on (the button and the Protect Subject box, see [`RefineHairControl`]) or, with `None`, back to the
+    /// disabled button. The app sets it before each pass and answers [`SelectMaskEvent::RefineHair`].
+    pub fn refine_hair(&mut self, hair: Option<RefineHairControl>) {
+        self.hair = hair;
     }
 
     /// Sets Hide View, as X held does.
@@ -581,11 +614,24 @@ impl SelectMaskWorkspace {
                 }
 
                 let mut subject = None;
+                let mut hair = None;
                 let mut canvas_id = None;
                 Stack::new().fill().show(ui, |ui, _| {
-                    let bar = SelectMaskBar::new(work.tool, &mut work.options).show(ui);
+                    let mut bar = SelectMaskBar::new(work.tool, &mut work.options);
+                    if let Some(hair) = work.hair {
+                        bar = bar.hair(hair);
+                    }
+                    let bar = bar.show(ui);
                     if bar.select_subject {
                         subject = Some(SelectMaskEdit::Subject { sample_all_layers: work.options.sample_all_layers });
+                    }
+                    // fork: photocraft-fork, "Refine Hair in Select and Mask"
+                    if bar.refine_hair {
+                        hair = Some(RefineHairEvent::Run { radius: work.session.refine.radius, sample_all_layers: work.options.sample_all_layers });
+                    } else if bar.stop_refine_hair {
+                        hair = Some(RefineHairEvent::Stop);
+                    } else if let Some(on) = bar.protect_subject {
+                        hair = Some(RefineHairEvent::Protect(on));
                     }
                     let recipe = work.mask_view.recipe();
                     let image: &dyn RasterSource = if recipe.hidden { source.image() } else { source.view() };
@@ -626,11 +672,11 @@ impl SelectMaskWorkspace {
                     });
                     canvas_id = shown.inner.as_ref().map(|canvas| canvas.response.id);
                 });
-                (subject, canvas_id, work.view.zoom_percent())
+                (subject, canvas_id, work.view.zoom_percent(), hair)
             });
         // Once per pass, after the real run: what the columns and the canvas decided is stored and the canvas's
         // events are recorded.
-        shown.settle(|_, (subject, canvas_id, zoom_percent)| {
+        shown.settle(|_, (subject, canvas_id, zoom_percent, hair)| {
             let work: &mut SelectMaskWorkspace = &mut this.borrow_mut();
             if let Some(status) = side_status.take() {
                 work.previewing = matches!(status, Pending::Loading { .. });
@@ -644,6 +690,9 @@ impl SelectMaskWorkspace {
             }
             if let Some(request) = side_pick.take() {
                 work.events.push(SelectMaskEvent::PickColor(request));
+            }
+            if let Some(hair) = hair.take() {
+                work.events.push(SelectMaskEvent::RefineHair(hair));
             }
             for edit in [side_edit.take(), subject.take()].into_iter().flatten() {
                 work.absorb_edit(&ctx, edit);
@@ -830,7 +879,7 @@ impl SelectMaskWorkspace {
             SelectMaskEvent::Refine(EditPhase::Begin { value, .. }) => self.drawing = value.clone().map(Drawn::Refine),
             SelectMaskEvent::Refine(EditPhase::Update { value, .. }) => self.drawing = Some(Drawn::Refine(value.clone())),
             SelectMaskEvent::Edit(_) | SelectMaskEvent::Refine(_) => self.drawing = None,
-            SelectMaskEvent::PickColor(_) => {}
+            SelectMaskEvent::PickColor(_) | SelectMaskEvent::RefineHair(_) => {}
         }
     }
 

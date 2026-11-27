@@ -109,9 +109,9 @@ pub use select::{
     operations::{SelectionOpWords, selection_operations},
 };
 pub use select_mask::{
-    LimitRefused, SelectMaskBar, SelectMaskBarOutput, SelectMaskDone, SelectMaskEdit, SelectMaskEvent, SelectMaskLimits, SelectMaskOp,
-    SelectMaskOpen, SelectMaskPanel, SelectMaskPanelOutput, SelectMaskSession, SelectMaskSettings, SelectMaskSource, SelectMaskWords,
-    SelectMaskWorkspace,
+    LimitRefused, RefineHairControl, RefineHairEvent, SelectMaskBar, SelectMaskBarOutput, SelectMaskDone, SelectMaskEdit, SelectMaskEvent,
+    SelectMaskLimits, SelectMaskOp, SelectMaskOpen, SelectMaskPanel, SelectMaskPanelOutput, SelectMaskSession, SelectMaskSettings, SelectMaskSource,
+    SelectMaskWords, SelectMaskWorkspace,
 };
 pub use selection::{OutlineSource, SelectionOverlay, SelectionOverlayOutput, SelectionWords};
 pub use transform_preview::{PreviewMap, PreviewQuality, StyledPreview, TransformPreview};

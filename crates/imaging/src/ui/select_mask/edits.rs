@@ -92,6 +92,19 @@ pub enum SelectMaskEdit {
     Clear,
     /// Invert.
     Invert,
+    // fork: photocraft-fork, "Refine Hair in Select and Mask"
+    /// Refine Hair: alpha for hair in a band as wide as `radius` around the selection.
+    #[non_exhaustive]
+    RefineHair {
+        /// The band's width in document pixels (0: the engine's default).
+        radius: f64,
+        #[serde(rename = "sampleAllLayers")]
+        /// Samples all layers, not only the active one.
+        sample_all_layers: bool,
+        /// Protect Subject: the subject the app finds inside the selection stays fully selected.
+        #[serde(rename = "protectSubject", default, skip_serializing_if = "std::ops::Not::not")]
+        protect_subject: bool,
+    },
 }
 
 impl SelectMaskEdit {
@@ -120,13 +133,23 @@ impl SelectMaskEdit {
         Self::Subject { sample_all_layers }
     }
 
+    // fork: photocraft-fork, "Refine Hair in Select and Mask"
+    /// Refine Hair.
+    pub fn refine_hair(radius: f64, sample_all_layers: bool, protect_subject: bool) -> Self {
+        Self::RefineHair { radius, sample_all_layers, protect_subject }
+    }
+
     /// The points the edit carries, against `SelectMaskLimits::edit_points` (an Object edit and
     /// the buttons carry none).
     pub fn points_len(&self) -> usize {
         // pc: crates/ui-egui/src/dialogs/select_mask_ui.rs:510 `points_in`.
         match self {
             SelectMaskEdit::Quick { points, .. } | SelectMaskEdit::Brush { points, .. } | SelectMaskEdit::Lasso { points, .. } => points.len(),
-            SelectMaskEdit::Object { .. } | SelectMaskEdit::Subject { .. } | SelectMaskEdit::Clear | SelectMaskEdit::Invert => 0,
+            SelectMaskEdit::Object { .. }
+            | SelectMaskEdit::Subject { .. }
+            | SelectMaskEdit::RefineHair { .. }
+            | SelectMaskEdit::Clear
+            | SelectMaskEdit::Invert => 0,
         }
     }
 }

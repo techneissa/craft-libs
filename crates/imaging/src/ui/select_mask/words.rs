@@ -22,6 +22,10 @@ craft_ui::words! {
         select_subject: "selectMask.selectSubject" = "Select Subject";
         refine_hair: "selectMask.refineHair" = "Refine Hair";
         refine_hair_missing: "selectMask.refineHairMissing" = "Refine Hair needs hair detection, which isn't available yet";
+        // fork: photocraft-fork, "Refine Hair in Select and Mask"
+        stop_refine_hair: "selectMask.stopRefineHair" = "Stop Refine Hair";
+        protect_subject: "selectMask.protectSubject" = "Protect Subject";
+        protect_subject_missing: "selectMask.protectSubjectMissing" = "Needs SAM 3 (Preferences › AI Models)";
         properties: "selectMask.properties" = "Properties";
         reset: "selectMask.reset" = "Reset";
         remember: "selectMask.remember" = "Remember Settings";
