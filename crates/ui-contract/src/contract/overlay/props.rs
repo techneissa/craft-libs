@@ -230,7 +230,9 @@ pub struct Overlay {
 
 /// The share of the viewport a dropdown list may take. Half the width leaves room for the list to hang from the end
 /// edge of its anchor in a right-to-left layout.
-const DROPDOWN_SHARE: ViewportShare = ViewportShare::new(0.5, 0.4);
+// fork: photocraft-fork, "tall dropdown lists" (fork/craft-libs.md in techneissa/photocraft). The height share was
+// 0.4; a long list (the blend modes) shows every row without scrolling when the room above or below the anchor holds it.
+const DROPDOWN_SHARE: ViewportShare = ViewportShare::new(0.5, 1.0);
 
 /// The share of the viewport a dialog or modal may take.
 const DIALOG_SHARE: ViewportShare = ViewportShare::new(0.8, 0.9);
