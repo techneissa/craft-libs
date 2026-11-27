@@ -12,7 +12,7 @@ use crate::display::TargetMark;
 use crate::layout_components::Row;
 use crate::menu::{self, Menu, MenuItem};
 use crate::primitives::{IconSpec, PaintShape, StrokeWidth};
-use crate::runtime::commands::{CommandRef, FireSource, ResolvedCommand};
+use crate::runtime::commands::{CommandAccess as _, CommandRef, FireSource, ResolvedCommand};
 use crate::runtime::env::Label;
 use crate::style::{ComponentStyle, FocusLook, GlyphRole, StyleColor, StyleCx};
 use craft_behavior::overlay::{Align, Side};
@@ -270,7 +270,9 @@ impl<T: Value + 'static> Component for FlyoutButton<'_, T> {
         match (self.edit.is_some(), self.has_flyout()) {
             (_, true) => base | Sense::DRAG | Sense::CONTEXT_CLICK,
             (true, false) => base | Sense::DRAG,
-            (false, false) => base,
+            // fork: photocraft-fork, "right-click item on rail tools, footer buttons and Paths rows": the host's
+            // context menu on a button without a flyout reads the right click.
+            (false, false) => base | Sense::CONTEXT_CLICK,
         }
     }
 
@@ -316,6 +318,12 @@ impl<T: Value + 'static> Component for FlyoutButton<'_, T> {
             None
         };
         let mut open = false;
+        // fork: photocraft-fork, "right-click item on rail tools, footer buttons and Paths rows": a button without a
+        // flyout offers the app's row action on a right click; its popup is the button's own, so it outlives the rail's
+        // memoised replay.
+        if !self.has_flyout() && self.edit.is_none() && menu::row_action_label(cx.command_ctx()).is_some() {
+            cx.popup("assign").trigger(Trigger::Context, cx);
+        }
         if self.has_flyout() {
             let menu = cx.popup("menu");
             menu.trigger(Trigger::Hold, cx);
@@ -383,6 +391,18 @@ impl<T: Value + 'static> Component for FlyoutButton<'_, T> {
     /// it off by the bar reports the pointer and closes it.
     fn overlay(&mut self, ui: &mut OverlayUi<'_>, cx: &mut Cx<'_, Self>) {
         if !self.has_flyout() {
+            // fork: photocraft-fork, "right-click item on rail tools, footer buttons and Paths rows".
+            if let (Some(label), Some(tool)) = (menu::row_action_label(cx.command_ctx()), self.tools.get(self.shown_at())) {
+                let popup = cx.popup("assign");
+                let layer = menu::layer(false).place(Place::anchored(Anchor::Pointer, self.opens, Align::Start));
+                let tag = tool.command.id.clone();
+                let ran =
+                    ui.show(popup, layer, |ui, _| Menu::inline(label.clone()).show(ui, |ui, _| MenuItem::new(label.clone()).show(ui).ran).inner);
+                if ran.flatten() == Some(true) {
+                    menu::put_row_action(cx.command_ctx(), &tag);
+                    popup.close(cx);
+                }
+            }
             return;
         }
         let popup = cx.popup("menu");
@@ -413,6 +433,8 @@ impl<T: Value + 'static> Component for FlyoutButton<'_, T> {
                             if marked == Some(at) {
                                 TargetMark::new(row.response.rect).id_salt("marked_row").show_mark(ui);
                             }
+                            // fork: photocraft-fork, "right-click item on rail tools, footer buttons and Paths rows".
+                            menu::context_row_action(ui, &row.response, &tool.command.id);
                             if row.ran {
                                 ran = Some(at);
                             }

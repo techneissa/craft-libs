@@ -82,12 +82,14 @@ pub struct PathsPanel<'a, K: Clone + Eq + Hash + Debug + Send + Sync + 'static> 
     rename: Option<K>,
     // fork: photocraft-fork, "menu row shortcut and right-click item".
     shortcuts: Vec<(PathsCommands, Label)>,
+    // fork: photocraft-fork, "right-click item on rail tools, footer buttons and Paths rows".
+    assign: Vec<(PathsCommands, String)>,
 }
 
 impl<'a, K: Clone + Eq + Hash + Debug + Send + Sync + 'static> PathsPanel<'a, K> {
     /// The panel showing `rows` in their order, thumbnails scaled to the `document`'s size.
     pub fn new(rows: &'a [PathRow<K>], document: kurbo::Size) -> Self {
-        PathsPanel { rows, document, can_fill: true, work_name: None, rename: None, shortcuts: Vec::new() }
+        PathsPanel { rows, document, can_fill: true, work_name: None, rename: None, shortcuts: Vec::new(), assign: Vec::new() }
     }
 
     /// Whether the document can be filled and stroked; true by default.
@@ -109,6 +111,14 @@ impl<'a, K: Clone + Eq + Hash + Debug + Send + Sync + 'static> PathsPanel<'a, K>
         self
     }
 
+    /// A right click on `command`'s row in the row menu offers the app's row action, reporting `tag`
+    /// (`craft_ui::menu::set_row_action_label`, `take_row_action`).
+    // fork: photocraft-fork, "right-click item on rail tools, footer buttons and Paths rows".
+    pub fn assign(mut self, command: PathsCommands, tag: impl Into<String>) -> Self {
+        self.assign.push((command, tag.into()));
+        self
+    }
+
     /// Opens the rename field on the row `key`.
     pub fn start_rename(mut self, key: K) -> Self {
         self.rename = Some(key);
@@ -117,7 +127,7 @@ impl<'a, K: Clone + Eq + Hash + Debug + Send + Sync + 'static> PathsPanel<'a, K>
 
     /// Shows the panel.
     pub fn show(self, ui: &mut Ui) -> PathsOutput<K> {
-        let PathsPanel { rows, document, can_fill, work_name, rename, shortcuts } = self;
+        let PathsPanel { rows, document, can_fill, work_name, rename, shortcuts, assign } = self;
         let env = Env::of(ui);
         let words = env.words::<PathsWords>();
         let list = ui.scope_id().with("paths-rows");
@@ -184,7 +194,7 @@ impl<'a, K: Clone + Eq + Hash + Debug + Send + Sync + 'static> PathsPanel<'a, K>
 
                 let open = stack.memory::<Session<K>>().menu.clone();
                 if let Some(row) = open.and_then(|key| rows.iter().find(|row| row.key == key))
-                    && let Some(command) = show_row_menu(ui, &out.response, row, can_fill, &words, &shortcuts)
+                    && let Some(command) = show_row_menu(ui, &out.response, row, can_fill, &words, &shortcuts, &assign)
                 {
                     match command {
                         PathsCommands::RenamePath => request_rename(&ctx, list, &row.key),

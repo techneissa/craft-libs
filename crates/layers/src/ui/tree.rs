@@ -602,6 +602,11 @@ pub struct LayersFooterState {
     /// enabled), in order; a press on the `i`th comes back as
     /// [`LayersFooterAction::More`](super::panel::LayersFooterAction::More)`(i)`. Empty: none.
     pub more: Vec<(&'static str, String, bool)>,
+    /// fork: photocraft-fork, "right-click item on rail tools, footer buttons and Paths rows": the command each footer
+    /// button stands for, in button order (Delete, New Layer, New Group, Adjustment, Mask, Style, Link Layers, then
+    /// `extra` and `more`); a right click on a button with a command offers the app's row action
+    /// (`craft_ui::menu::set_row_action_label`). Empty strings and missing places: none.
+    pub commands: Vec<String>,
 }
 
 impl LayersFooterState {
@@ -617,6 +622,7 @@ impl LayersFooterState {
             style_menu: Vec::new(),
             extra: None,
             more: Vec::new(),
+            commands: Vec::new(),
         }
     }
 }

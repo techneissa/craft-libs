@@ -84,6 +84,7 @@ pub(super) fn show_row_menu<K>(
     can_fill: bool,
     words: &PathsWords,
     shortcuts: &[(PathsCommands, Label)],
+    assign: &[(PathsCommands, String)],
 ) -> Option<PathsCommands> {
     let kind = row.kind;
     let shown = Menu::context(words.row_menu.clone(), opener).show(ui, |ui, _| {
@@ -95,8 +96,13 @@ pub(super) fn show_row_menu<K>(
             if let Some((_, text)) = shortcuts.iter().find(|(c, _)| *c == command) {
                 item = item.shortcut(text.clone());
             }
-            if item.show(ui).ran {
+            let shown = item.show(ui);
+            if shown.ran {
                 ran = Some(command);
+            }
+            // fork: photocraft-fork, "right-click item on rail tools, footer buttons and Paths rows".
+            if let Some((_, tag)) = assign.iter().find(|(c, _)| *c == command) {
+                craft_ui::menu::context_row_action(ui, &shown.response, tag);
             }
         }
         ran

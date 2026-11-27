@@ -206,6 +206,36 @@ pub fn take_row_action(ctx: &egui::Context) -> Option<String> {
     ctx.data_mut(|d| d.remove_temp::<String>(row_action_id()))
 }
 
+/// The word of the right-click item [`context_row_action`] shows, set by the app for this window (every pass); `None`
+/// (the default) shows no item.
+// fork: photocraft-fork, "right-click item on rail tools, footer buttons and Paths rows".
+pub fn set_row_action_label(ctx: &egui::Context, label: Option<String>) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::NULL.with("craft-menu-row-action-label"), label));
+}
+
+/// The word set by [`set_row_action_label`], when there is one.
+// fork: photocraft-fork, "right-click item on rail tools, footer buttons and Paths rows".
+pub fn row_action_label(ctx: &egui::Context) -> Option<String> {
+    ctx.data(|d| d.get_temp::<Option<String>>(egui::Id::NULL.with("craft-menu-row-action-label"))).flatten()
+}
+
+/// Reports `tag` as the row action a menu ran, as [`take_row_action`] reads it.
+// fork: photocraft-fork, "right-click item on rail tools, footer buttons and Paths rows".
+pub fn put_row_action(ctx: &egui::Context, tag: &str) {
+    ctx.data_mut(|d| d.insert_temp(row_action_id(), tag.to_string()));
+}
+
+/// A one-row context menu on a right click of `opener`, named by the label the app gave [`set_row_action_label`]:
+/// running it reports `tag` as [`take_row_action`] does for [`Entry::row_action`]. Nothing shows without a label.
+// fork: photocraft-fork, "right-click item on rail tools, footer buttons and Paths rows".
+pub fn context_row_action(ui: &mut Ui, opener: &Response, tag: &str) {
+    let Some(label) = row_action_label(ui.ctx()) else { return };
+    let run = Menu::context(label.clone(), opener).show(ui, |ui, _| MenuItem::new(label.clone()).show(ui).ran);
+    if run.inner == Some(true) {
+        put_row_action(ui.ctx(), tag);
+    }
+}
+
 /// The value menu that hangs from `opener` and opens on a press of it: every row is a radio item, the checked entry
 /// carries the mark and holds the lead when the menu opens.
 pub(crate) fn pick_values_from<T: Value + 'static>(ui: &mut Ui, label: impl Into<Label>, opener: &Response, entries: &[Entry<T>]) -> MenuPick<T> {

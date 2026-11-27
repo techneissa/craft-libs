@@ -136,6 +136,12 @@ pub(super) fn show_footer<T: LayerTree>(ui: &mut Ui, cx: &PanelContext<'_, T>, w
         actions.push(FooterAction::new(icon(name), craft_ui::runtime::env::Label::from(label.clone())).enabled(*enabled));
     }
     let out = FooterBar::actions(actions).show_footer(ui);
+    // fork: photocraft-fork, "right-click item on rail tools, footer buttons and Paths rows".
+    for (at, command) in state.commands.iter().enumerate() {
+        if let (false, Some(response)) = (command.is_empty(), out.responses.get(at)) {
+            craft_ui::menu::context_row_action(ui, response, command);
+        }
+    }
 
     let mut events = Vec::new();
     if let Some(at) = out.picked {
