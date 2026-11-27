@@ -115,6 +115,20 @@ pub fn set_wheel_steps_blend_modes(ctx: &egui::Context, on: bool) {
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique("craft-select-wheel-steps-blend-modes"), on));
 }
 
+/// The smallest number of entries a select needs to be searchable without asking, set by the app for this window
+/// with [`set_auto_search_from`]: a longer select shows its search field above the rows. `None` (the default)
+/// leaves each select to its own [`Select::searchable`], so upstream behaviour is unchanged.
+// fork: photocraft-fork, "every long select is searchable".
+pub fn auto_search_from(ctx: &egui::Context) -> Option<usize> {
+    ctx.data(|d| d.get_temp::<Option<usize>>(egui::Id::unique("craft-select-auto-search-from"))).flatten()
+}
+
+/// Sets what [`auto_search_from`] reads for the window of `ctx`; an app sets it every pass.
+// fork: photocraft-fork, "every long select is searchable".
+pub fn set_auto_search_from(ctx: &egui::Context, items: Option<usize>) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("craft-select-auto-search-from"), items));
+}
+
 /// A field that shows the picked entry and opens a listbox of all of them. A press, Enter, Space or Alt+Down opens the
 /// listbox with the picked entry active, and typing opens it on the first entry the typed letters begin. The open list
 /// is one gesture: each entry the keys (Up, Down, Page keys, Home, End, type-ahead) make active is proposed as the
@@ -249,11 +263,24 @@ impl<'a, T: Value + 'static> Select<'a, T> {
         }
     }
 
+    /// Whether the list has a search field: asked for, or long enough for the app's [`auto_search_from`].
+    // fork: photocraft-fork, "every long select is searchable".
+    fn searches(&self, ctx: &egui::Context) -> bool {
+        self.searchable || auto_search_from(ctx).is_some_and(|from| self.entries.iter().filter(|entry| entry.is_item()).count() >= from)
+    }
+
     /// The closed field's keys: typed letters open the list on the first enabled match, AccessKit sets the pick and
     /// the arrow keys, Home and End step it through `stops`.
     fn closed_keys(&self, cx: &mut Cx<'_, Self>, list: PopupHandle, stops: &[usize]) {
         let held = self.position(cx.value());
         while let Some(text) = cx.intents().take_text() {
+            // fork: photocraft-fork, "every long select is searchable": typed letters open a searchable list with the
+            // letters in its search field, instead of jumping to the entry they begin.
+            if self.searches(cx.command_ctx()) {
+                search::seed(cx.command_ctx(), cx.id.with("options"), &text);
+                list.open(cx);
+                return;
+            }
             // Keep the entry indices for wrapping around the held value, with no label for headings or disabled items.
             let labels: Vec<Label> =
                 self.entries.iter().map(|entry| if entry.is_enabled() { cx.env.resolve(entry.label()) } else { Label::Empty }).collect();
@@ -443,8 +470,8 @@ impl<T: Value + 'static> Component for Select<'_, T> {
         let name = cx.label();
         let words = cx.words::<PickerWords>();
         let held = self.position(cx.value());
-        let (searchable, dress, picture) =
-            (self.searchable, self.decorate.as_ref(), self.picture.as_ref().map(|picture| (picture, self.picture_aspect)));
+        let searchable = self.searches(cx.command_ctx());
+        let (dress, picture) = (self.decorate.as_ref(), self.picture.as_ref().map(|picture| (picture, self.picture_aspect)));
         let kept =
             |at: usize| self.search_kept.as_ref().is_some_and(|kept| entries.get(at).and_then(Entry::value).is_some_and(|value| (kept.0)(value)));
         let (search_label, no_matches, wide) = (self.search_label.clone(), self.no_matches.clone(), self.list_width.is_some());
@@ -483,8 +510,9 @@ impl<T: Value + 'static> Component for Select<'_, T> {
                 Text::new(text.clone()).shade(Shade::Muted).show(ui);
             }
             let selection = held.filter(|_| query.trim().is_empty()).map_or_else(Selection::default, Selection::single);
-            // While a query narrows the list the lead starts nowhere, so Down lands on the first match and Enter picks it.
-            let lead = if query.trim().is_empty() { LeadOnOpen::First } else { LeadOnOpen::Selected };
+            // fork: photocraft-fork, "every long select is searchable": the lead stays on the first match while a query
+            // narrows the list, so Enter picks it.
+            let lead = LeadOnOpen::First;
             let options = List::options(name.clone()).id(list).empty(words.no_matches.clone()).selection(Bind::given(selection)).lead_on_open(lead);
             // The reveal is a one-shot request: made on the opening pass only, it does not fight the keys after.
             let options = match held.filter(|_| Popup::opening(popup, cx)) {

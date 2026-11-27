@@ -38,7 +38,8 @@ pub(super) fn show_named<C: Component>(
     let opening = Popup::opening(popup, cx);
     let typed = body.memory::<Query>();
     if opening {
-        *typed = Query::default();
+        // fork: photocraft-fork, "every long select is searchable": the letters that opened the list start the query.
+        *typed = Query { text: take_seed(ui.ctx(), list), focused: false };
     }
     let label = named.cloned().unwrap_or_else(|| name(&words, owner));
     let field = TextField::search(label, Bind::bound(&mut typed.text)).drives(list);
@@ -63,4 +64,14 @@ pub(super) fn stamp(query: &str) -> u64 {
 /// The field's accessible name: the picker's own name leads, so the field reads as part of it.
 fn name(words: &PickerWords, owner: &Label) -> Label {
     if owner.as_str().is_empty() { words.search.clone() } else { Label::from(format!("{} {}", owner.as_str(), words.search.as_str())) }
+}
+
+/// The letters typed into a closed select, kept for its list to start its query with (the list opens on the next pass).
+// fork: photocraft-fork, "every long select is searchable".
+pub(super) fn seed(ctx: &egui::Context, list: Id, text: &str) {
+    ctx.data_mut(|d| d.insert_temp(list.with("seed"), text.to_owned()));
+}
+
+fn take_seed(ctx: &egui::Context, list: Id) -> String {
+    ctx.data_mut(|d| d.remove_temp::<String>(list.with("seed"))).unwrap_or_default()
 }
