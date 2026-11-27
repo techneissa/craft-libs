@@ -594,6 +594,10 @@ pub struct LayersFooterState {
     /// The layer style (`fx`) menu: Blending Options…, a separator, one item per style kind; a
     /// pick comes back as [`LayersFooterAction::Style`](super::panel::LayersFooterAction::Style).
     pub style_menu: Vec<Entry<String>>,
+    /// fork: photocraft-fork, "the Layers footer takes one more button": the icon name, tooltip and enabled flag of an
+    /// extra button after Link Layers; a press comes back as
+    /// [`LayersFooterAction::Extra`](super::panel::LayersFooterAction::Extra). `None`: no extra button.
+    pub extra: Option<(&'static str, String, bool)>,
 }
 
 impl LayersFooterState {
@@ -607,6 +611,7 @@ impl LayersFooterState {
             delete_enabled: false,
             adjustment_menu: Vec::new(),
             style_menu: Vec::new(),
+            extra: None,
         }
     }
 }

@@ -65,6 +65,8 @@ pub enum LayersFooterAction {
     Adjustment(String),
     /// A pick in the layer style menu.
     Style(String),
+    /// fork: photocraft-fork, "the Layers footer takes one more button": a press on [`LayersFooterState::extra`].
+    Extra,
 }
 
 impl LayersFooterAction {
@@ -82,6 +84,7 @@ const ADJUSTMENT: usize = 3;
 const MASK: usize = 4;
 const STYLE: usize = 5;
 const LINK: usize = 6;
+const EXTRA: usize = 7;
 
 fn button_at(at: usize) -> Option<LayersFooterButton> {
     match at {
@@ -110,7 +113,7 @@ pub(super) fn show_footer<T: LayerTree>(ui: &mut Ui, cx: &PanelContext<'_, T>, w
     let takes = |button: LayersFooterButton| move |drag: &LayersDrag<T::Id>| accepts_footer_drop(button, drag, list);
     let icon = |name: &'static str| IconSpec::svg(IconId::new(name));
     let mask_name = state.mask_label.clone().map_or_else(|| words.add_mask.clone(), craft_ui::runtime::env::Label::from);
-    let actions = [
+    let mut actions = vec![
         FooterAction::new(icon("trash"), craft_ui::runtime::env::Label::from(state.delete_label.clone()))
             .enabled(state.delete_enabled)
             .takes_drops_disabled(true)
@@ -122,6 +125,10 @@ pub(super) fn show_footer<T: LayerTree>(ui: &mut Ui, cx: &PanelContext<'_, T>, w
         FooterAction::new(icon("fx"), words.add_style.clone()).popup(PopupKind::Menu),
         FooterAction::new(icon("link_layers"), words.link_layers.clone()).enabled(state.link_enabled),
     ];
+    // fork: photocraft-fork, "the Layers footer takes one more button".
+    if let Some((name, label, enabled)) = &state.extra {
+        actions.push(FooterAction::new(icon(name), craft_ui::runtime::env::Label::from(label.clone())).enabled(*enabled));
+    }
     let out = FooterBar::actions(actions).show_footer(ui);
 
     let mut events = Vec::new();
@@ -131,6 +138,7 @@ pub(super) fn show_footer<T: LayerTree>(ui: &mut Ui, cx: &PanelContext<'_, T>, w
         events.extend(
             match at {
                 LINK => Some(LayersFooterAction::Link),
+                EXTRA => Some(LayersFooterAction::Extra),
                 MASK => Some(LayersFooterAction::AddMask { invert: mods.alt }),
                 GROUP => Some(LayersFooterAction::NewGroup { from_selection: group_selection, ask: mods.alt, below: mods.cmd }),
                 LAYER => Some(LayersFooterAction::NewLayer { ask: mods.alt, below: mods.cmd }),
