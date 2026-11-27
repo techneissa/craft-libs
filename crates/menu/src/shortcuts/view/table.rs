@@ -15,12 +15,13 @@ use craft_keymap::keymap::Binding;
 use craft_ui::buttons::IconButton;
 use craft_ui::contract::{
     Access, Bind, BindMut, Collection, CollectionEvent, CollectionProps, CollectionResponse, ColumnSpec, Common, Component, ContainerProps, Cx,
-    Focus as _, ItemOutput, MeasureCx, Meta as _, Outcome, PaintUi, PartsCx, Pointer as _, Props as _, Role, RowState, SelectMode,
-    ShowCollection as _, Sizing, Styled as _, clicked,
+    Focus as _, ItemOutput, MeasureCx, Meta as _, Outcome, PaintUi, PartsCx, Pointer as _, Props as _, Role, RowState, SelectMode, Show as _,
+    ShowCollection as _, ShowContainer as _, Sizing, Styled as _, clicked,
 };
 use craft_ui::controls::disclosure::Disclosure;
 use craft_ui::display::{Elide, Icon, Kbd, Shade, Text};
 use craft_ui::list::{ListRow, ListRowStyle};
+use craft_ui::menu::{Menu, MenuItem};
 use craft_ui::primitives::{IconSpec, Span, TextRun};
 use craft_ui::runtime::env::Label;
 use craft_ui::style::FocusLook;
@@ -488,10 +489,16 @@ impl CommandRow<'_> {
             let flow = Flow::new(area, cx.env.direction().is_rtl());
             let side = cx.style.icon;
             let slot = flow.span(0.0, side);
+            // fork: photocraft-fork, "shortcut table: Remove Shortcut on a right-click, the clashing command on the clash mark"
+            let tip = if line.clashes_with.is_empty() {
+                words.shares_a_shortcut.as_str().to_owned()
+            } else {
+                words.shares_a_shortcut_with.fill(&[("commands", &line.clashes_with.join(", "))])
+            };
             ui.child(
                 "conflict",
                 Rect::from_center_size(slot.center(), Vec2::splat(side)),
-                Icon::new(IconSpec::svg(craft_behavior::IconId::new("warning"))),
+                Icon::new(IconSpec::svg(craft_behavior::IconId::new("warning"))).tooltip(tip),
             );
             area = band(&flow, area, side + cx.style.gap, (area.width() - side - cx.style.gap).max(0.0));
         }
@@ -667,6 +674,21 @@ pub(super) fn show(ui: &mut Ui, now: f64, env: &mut Env<'_>, state: &mut DialogS
         table = table.reveal(at);
     }
     let out = table.show_items(ui, &source, &mut |key, icx| CommandRow::new(&built.lines[*key], &row_env, icx.cells()));
+    // fork: photocraft-fork, "shortcut table: Remove Shortcut on a right-click, the clashing command on the clash mark"
+    // The row whose menu is open, as the table keeps it while the menu stays open.
+    let menu_row = out.menu.as_ref().and_then(|request| match built.lines.get(request.key) {
+        Some(Line::Row(row)) if editable && !row.chips.is_empty() => Some(row.command.clone()),
+        _ => None,
+    });
+    if let Some(command) = menu_row {
+        let mut remove = false;
+        Menu::context(words.commands.clone(), &out.response).show(ui, |ui, _| {
+            remove = MenuItem::new(words.remove_shortcut.clone()).show(ui).ran;
+        });
+        if remove {
+            state.clear(env, &command);
+        }
+    }
     apply(env, state, now, &built.lines, out);
 }
 

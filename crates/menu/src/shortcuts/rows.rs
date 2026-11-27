@@ -94,6 +94,9 @@ pub(crate) struct Row {
     pub cycles: bool,
     /// In a clash.
     pub conflict: bool,
+    // fork: photocraft-fork, "shortcut table: Remove Shortcut on a right-click, the clashing command on the clash mark"
+    /// The translated labels of the commands this one clashes with, in catalog order.
+    pub clashes_with: Vec<String>,
 }
 
 impl Row {
@@ -352,17 +355,38 @@ impl Query {
     }
 }
 
+/// The labels of the commands `command` clashes with, each once, in catalog order.
+// fork: photocraft-fork, "shortcut table: Remove Shortcut on a right-click, the clashing command on the clash mark"
+fn clashes_with(pairs: &[(CommandRef, CommandRef)], catalog: &[CommandDef], command: &CommandRef, text: &Say) -> Vec<String> {
+    let others = pairs.iter().filter_map(|(a, b)| {
+        if a == command {
+            Some(b)
+        } else if b == command {
+            Some(a)
+        } else {
+            None
+        }
+    });
+    let others: Vec<&CommandRef> = others.collect();
+    let mut labels: Vec<String> = catalog.iter().filter(|d| others.contains(&&d.command)).map(|d| text.command(d)).collect();
+    labels.dedup();
+    labels
+}
+
 fn build(keymap: &Keymap, options: &Options, text: &Say, view: &View) -> Built {
     let platform = keymap.platform();
     let catalog = keymap.catalog();
     let mut built = Built::default();
     let mut clashing: HashSet<String> = HashSet::new();
+    // fork: photocraft-fork, "shortcut table: Remove Shortcut on a right-click, the clashing command on the clash mark"
+    let mut clash_pairs: Vec<(CommandRef, CommandRef)> = Vec::new();
     for c in keymap.conflicts().into_iter().filter(|c| !keymap.twins_in(c)) {
         match c.kind {
             ConflictKind::Clash => {
                 built.clashes += 1;
                 clashing.insert(c.a.0.key());
                 clashing.insert(c.b.0.key());
+                clash_pairs.push((c.a.0.clone(), c.b.0.clone()));
             }
             ConflictKind::Shadow => built.shadows += 1,
             _ => {}
@@ -431,8 +455,22 @@ fn build(keymap: &Keymap, options: &Options, text: &Say, view: &View) -> Built {
             _ => false,
         };
         let unparsed = keymap.unparsed_texts(&b.command).into_iter().map(str::to_owned).collect();
-        let row =
-            Row { index, command: b.command.clone(), key, label: text.command(b), prefix, chips, hold_chips, unparsed, changed, cycles, conflict };
+        // fork: photocraft-fork, "shortcut table: Remove Shortcut on a right-click, the clashing command on the clash mark"
+        let clashes_with = clashes_with(&clash_pairs, catalog, &b.command, text);
+        let row = Row {
+            index,
+            command: b.command.clone(),
+            key,
+            label: text.command(b),
+            prefix,
+            chips,
+            hold_chips,
+            unparsed,
+            changed,
+            cycles,
+            conflict,
+            clashes_with,
+        };
         match groups.iter_mut().find(|(r, h, _)| *r == rank && *h == header) {
             Some((_, _, rows)) => rows.push(row),
             None => groups.push((rank, header, vec![row])),

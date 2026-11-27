@@ -33,6 +33,9 @@ craft_ui::words! {
         cycles: "keyboardShortcuts.cycles" = "(cycles)";
         label_cycles: template "keyboardShortcuts.labelCycles" = "{label} (cycles)";
         shares_a_shortcut: "keyboardShortcuts.sharesAShortcut" = "Shares a shortcut with another command";
+        // fork: photocraft-fork, "shortcut table: Remove Shortcut on a right-click, the clashing command on the clash mark"
+        shares_a_shortcut_with: template "keyboardShortcuts.sharesAShortcutWith" = "Shares a shortcut with {commands}";
+        remove_shortcut: "keyboardShortcuts.removeShortcut" = "Remove Shortcut";
         label_changed: template "keyboardShortcuts.labelChanged" = "{label} (Changed)";
         // Hold shortcuts.
         hold_shortcuts: "keyboardShortcuts.holdShortcuts" = "Hold Shortcuts";
