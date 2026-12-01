@@ -7,7 +7,7 @@ use craft_develop_model::{DevelopSettings, LocalAdjustments, Mask, Process, WbMo
 use std::sync::Arc;
 
 use crate::colorops::luminance_2020;
-use crate::raster::blur::{gauss_taps, gaussian};
+use crate::raster::blur::gaussian;
 use crate::raster::{Plane, Rgb32f, par_join, par_rows as for_rows};
 
 /// Legacy (V1..V9) unchecked Bradford white-balance matrix.
@@ -21,7 +21,7 @@ fn wb_matrix_legacy(space: &RgbSpace, src: Xy) -> Mat3 {
     space.from_xyz().mul(&adapt).mul(&space.to_xyz())
 }
 
-/// Render quality for spatial planes (`Draft` caps the Highlights/Shadows base radius).
+/// Render quality for spatial planes (the planes are the same at both: a draft's Highlights/Shadows base keeps the export's radius).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Quality {
     #[default]
@@ -37,11 +37,17 @@ pub struct WbSource {
     pub as_shot_tint: f64,
     pub relative_wb: bool,
     pub legacy_relative_wb: bool,
+    /// A white balance set in Kelvin renders as shot on this source when it is edited on the relative scale
+    /// (`relative_wb`): the app wrote those Kelvin values against an as-shot white it cannot read here (LightCraft's
+    /// macOS Colour, set on a Mac and rendered where macOS cannot decode the raw). Reading the Kelvin numbers as
+    /// relative ones would turn 4 000 K deep blue; the values are kept, so the app shows them again where it can.
+    /// Off by default.
+    pub kelvin_as_shot: bool,
 }
 
 impl Default for WbSource {
     fn default() -> Self {
-        Self { raw: false, as_shot_temp: 6500.0, as_shot_tint: 0.0, relative_wb: false, legacy_relative_wb: false }
+        Self { raw: false, as_shot_temp: 6500.0, as_shot_tint: 0.0, relative_wb: false, legacy_relative_wb: false, kelvin_as_shot: false }
     }
 }
 
@@ -116,6 +122,7 @@ pub fn effective_wb(info: &WbSource, s: &DevelopSettings) -> (f64, f64) {
         WbMode::AsShot => (info.as_shot_temp, info.as_shot_tint),
         _ if legacy_wb(info, s) => legacy_to_kelvin(s.wb.temp, s.wb.tint, (info.as_shot_temp, info.as_shot_tint)),
         m if info.raw && !info.relative_wb => m.preset().unwrap_or((s.wb.temp, s.wb.tint)),
+        _ if kelvin_as_shot(info, s) => (info.as_shot_temp, info.as_shot_tint),
         _ => (s.wb.temp, s.wb.tint),
     }
 }
@@ -132,6 +139,11 @@ fn effective_white(info: &WbSource, s: &DevelopSettings) -> Xy {
     }
     let (t, tint) = effective_wb(info, s);
     temp_tint_to_xy(t, tint)
+}
+
+/// Whether `s` is a white balance set in Kelvin that renders as shot on `info` ([`WbSource::kelvin_as_shot`]).
+fn kelvin_as_shot(info: &WbSource, s: &DevelopSettings) -> bool {
+    info.kelvin_as_shot && info.raw && info.relative_wb && s.wb.scale == WbScale::Kelvin
 }
 
 /// Whether `s` holds a white balance written on the relative scale for a source that is edited in Kelvin today.
@@ -492,12 +504,24 @@ pub fn guided_fast_step(sigma: f32) -> usize {
     (sigma / 3.0).floor().clamp(1.0, 16.0) as usize
 }
 
-/// Luminance noise reduction: guided filter of log luminance (`sigma` px, `eps`), blended by `k`.
+/// Luminance noise reduction: guided filter of log luminance (`sigma` px, `eps`), blended by `k`. `contrast`
+/// (0..1) keeps the part of the filter's change that is large (more than noise): higher values keep the picture's
+/// contrast and detail at the price of noisy blotches, as Lightroom's Contrast does ([`nr_keep`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NrLum {
     pub sigma: f32,
     pub eps: f32,
     pub k: f32,
+    pub contrast: f32,
+}
+
+/// The share of a luminance-NR change `d` (log2 luminance, filtered minus original) that Contrast takes back:
+/// 0 for changes below 0.08 EV (noise), rising to `contrast` at 0.4 EV and more (detail). The GPU kernel
+/// (`nr_lum`) uses the same edges.
+#[inline]
+pub fn nr_keep(contrast: f32, d: f32) -> f32 {
+    let t = ((d.abs() - 0.08) / 0.32).clamp(0.0, 1.0);
+    contrast * t * t * (3.0 - 2.0 * t)
 }
 
 /// Colour noise reduction: chromaticity blurred by `sigma` px, mixed in by `t`.
@@ -545,7 +569,7 @@ pub fn nr_params(s: &DevelopSettings, scale: f32) -> (Option<NrLum>, Option<NrCo
     let l = (lum > 0.0).then(|| nr_radius((1.0 + 2.5 * lum) * scale)).filter(|&(_, w)| w >= NR_MIN_BLEND).map(|(sigma, w)| {
         let detail = (s.detail.nr_detail / 100.0) as f32;
         let eps = ((0.002 + lum * lum * 0.25 * (1.0 - 0.7 * detail)) * scale * scale).max(1e-7);
-        NrLum { sigma, eps, k: lum.sqrt() * w }
+        NrLum { sigma, eps, k: lum.sqrt() * w, contrast: (s.detail.nr_contrast / 100.0).clamp(0.0, 1.0) as f32 }
     });
     let smooth = 1.0 + (s.detail.nr_color_smoothness / 100.0) as f32;
     let c = (col > 0.0).then(|| nr_radius((1.5 + 6.0 * col) * scale * smooth)).filter(|&(_, w)| w >= NR_MIN_BLEND).map(|(sigma, w)| {
@@ -580,7 +604,8 @@ pub fn apply_nr(img: &mut Rgb32f, lum: Option<NrLum>, col: Option<NrColor>) {
         for_rows(&mut img.data, w, |y, row| {
             for (x, p) in row.iter_mut().enumerate() {
                 let i = y * w + x;
-                let d = (f.data[i] - l.data[i]) * nr.k;
+                let change = f.data[i] - l.data[i];
+                let d = change * (1.0 - nr_keep(nr.contrast, change)) * nr.k;
                 let g = d.exp2();
                 *p = p.map(|v| v * g);
             }
@@ -700,8 +725,8 @@ pub struct Planes {
     pub base: Option<(BaseKey, Arc<Plane>)>,
     pub clarity: Option<(u32, Arc<Plane>)>,
     pub texture: Option<(u32, Arc<Plane>)>,
-    /// Sharpening blur (exact Gaussian at the sharpen radius).
-    pub sharpen: Option<(SharpenKey, Arc<Plane>)>,
+    /// Process V3: the sharpening band, blurred at the Radius slider's scale.
+    pub sharpen: Option<(u32, Arc<Plane>)>,
     /// Dark channel and its airlight.
     pub dark: Option<(u32, Arc<Plane>, f32)>,
     /// Blurred chromaticity (local Moiré / Noise).
@@ -722,20 +747,10 @@ impl Planes {
 /// processes, so a photo moved to another one (Update to Current Process, undo) recomputes it.
 pub type BaseKey = (u32, Process, usize);
 
-pub type SharpenKey = (u32, Process);
-
-pub fn sharpen_key(s: &DevelopSettings, sigma: f32) -> SharpenKey {
-    (sigma.to_bits(), s.process.process())
-}
-
 /// Whether `s`'s highlights/shadows base takes [`detail_free`] (process V8 on) instead of V2's plain
 /// [`median_hv`] (V2 to V7, which shipped with it and stay frozen).
 pub fn base_keeps_gaps(s: &DevelopSettings) -> bool {
     s.process.process() >= Process::V8
-}
-
-pub fn pixel_sharpen(s: &DevelopSettings) -> bool {
-    s.process.process() >= Process::V3
 }
 
 /// The [`BaseKey`] of a base at `sigma` for `s` (`detail`: [`PlaneSigmas::base_detail`]).
@@ -781,7 +796,8 @@ pub struct PlaneSigmas {
     pub clarity: Option<f32>,
     /// Texture / sharpening band (Gaussian).
     pub texture: Option<f32>,
-    /// Sharpening blur (exact Gaussian, see [`sharpen_sigma`]).
+    /// Process V3: the sharpening band (Gaussian at the Radius slider's scale, [`sharpen_sigma`]); V1 / V2 sharpen on
+    /// the `texture` band.
     pub sharpen: Option<f32>,
     /// Dehaze dark channel (Gaussian).
     pub dark: Option<f32>,
@@ -794,45 +810,21 @@ pub fn texture_sigma(px_per_long: f64) -> f32 {
     (0.0018 * px_per_long as f32).max(0.6)
 }
 
-/// Sharpening blur radius in output pixels before clamping: Radius (source pixels) times the
-/// output pixels per original pixel (`native_long` = the original photo's long edge), so a preview and
-/// an export show the same detail at the same displayed scale.
-pub fn sharpen_sigma_raw(s: &DevelopSettings, px_per_long: f64, native_long: f64) -> f32 {
-    let r = s.detail.sharpen_radius;
-    let radius = if r.is_finite() { r.clamp(0.1, 10.0) } else { 1.0 };
-    (radius * px_per_long / native_long.max(1.0)) as f32
+/// Sigma of the process V3 sharpening band per unit of Radius, in pixels of the original photo: a Gaussian of 1.5 px
+/// sees the detail of a 1 to 1.5 px soft edge of a real photo that a 1 px one barely does.
+pub const SHARPEN_RADIUS_SCALE: f32 = 1.5;
+
+/// Process V3: the sigma (px) of the sharpening band for Radius `radius` (0.5..3): [`SHARPEN_RADIUS_SCALE`] times that
+/// many pixels of the original photo, so `detail_scale` (output pixels per original pixel, see [`detail_scale`]) keeps
+/// a preview and an export sharpening the same edges. Never below 0.6 px: [`gaussian`] makes no blur finer than that,
+/// so a small preview sharpens at its finest scale instead of not at all.
+pub fn sharpen_sigma(radius: f64, detail_scale: f32) -> f32 {
+    let r = if radius.is_finite() { radius.clamp(0.1, 10.0) as f32 } else { 1.0 };
+    let k = if detail_scale.is_finite() { detail_scale.clamp(0.0, 1.0) } else { 1.0 };
+    (r * k * SHARPEN_RADIUS_SCALE).max(0.6)
 }
 
-/// Smallest and largest sigma (px) of the sharpening blur. The largest is the most the Gaussian taps
-/// support (CPU and GPU share them), so an enlarging export keeps every Radius step distinct.
-pub const SHARPEN_SIGMA_MIN: f32 = 0.5;
-pub const SHARPEN_SIGMA_MAX: f32 = crate::raster::blur::GAUSS_SIGMA_MAX;
-
-/// The sharpening blur's sigma for a raw value of [`sharpen_sigma_raw`].
-pub fn sharpen_sigma(raw: f32) -> f32 {
-    raw.clamp(SHARPEN_SIGMA_MIN, SHARPEN_SIGMA_MAX)
-}
-
-/// Match the continuous Gaussian's Nyquist response below half a pixel, using a representable
-/// FIR blur. Blend the correction out between half and one pixel: no jump at the floor, and
-/// full-pixel sharpening (including Radius 1 at native size) is unchanged.
-pub fn sharpen_gain(raw: f32) -> f32 {
-    if !raw.is_finite() || raw <= 0.0 {
-        return 0.0;
-    }
-    if raw >= 1.0 {
-        return 1.0;
-    }
-    let taps = gauss_taps(sharpen_sigma(raw));
-    let radius = taps.len() / 2;
-    let response = taps.iter().enumerate().map(|(i, &t)| if (i + radius).is_multiple_of(2) { t } else { -t }).sum::<f32>();
-    let desired = -(-0.5 * std::f32::consts::PI.powi(2) * raw * raw).exp_m1();
-    let ratio = desired / (1.0 - response).max(1e-6);
-    let blend = ((1.0 - raw) / 0.5).clamp(0.0, 1.0);
-    1.0 + (ratio - 1.0) * blend
-}
-
-pub fn plane_sigmas(s: &DevelopSettings, px_per_long: f64, native_long: f64, q: Quality) -> PlaneSigmas {
+pub fn plane_sigmas(s: &DevelopSettings, px_per_long: f64, detail_scale: f32, _q: Quality) -> PlaneSigmas {
     let ppl = px_per_long as f32;
     // A hidden mask, or one with no components, does not change the picture. Its sliders must
     // not pick the tone base Clarity reads (#1214).
@@ -844,25 +836,26 @@ pub fn plane_sigmas(s: &DevelopSettings, px_per_long: f64, native_long: f64, q: 
     // Edge-aware base at ~1.5% of the long edge (EV² epsilon: edges of > ~0.6 EV are preserved)
     // From V2 it is taken of the median at 0.15%: lines and texture finer than that are detail,
     // not tone (#632).
-    let base = tone_active.then(|| {
-        let sigma = (0.015 * ppl).max(1.0);
-        if q == Quality::Draft { sigma.min(24.0) } else { sigma }
-    });
+    // The radius is the same fraction of the image at every quality: a draft capped in pixels
+    // looked different from the export on large previews. `guided_fast` subsamples by sigma / 3
+    // (at most 16), so a wide base is not dearer.
+    let base = tone_active.then(|| (0.015 * ppl).max(1.0));
     let clarity = (s.effects.clarity != 0.0 || local_any(|a| a.clarity)).then(|| (0.012 * ppl).max(1.0));
     // local Noise and Defringe read the fine detail band too
+    // (from process V3 sharpening, global and local, has a band of its own at the Radius slider's scale)
+    let v3 = s.process >= Process::V3.version();
+    let sharpen =
+        (v3 && (s.detail.sharpen_amount != 0.0 || local_any(|a| a.sharpness))).then(|| sharpen_sigma(s.detail.sharpen_radius, detail_scale));
     let texture = (s.effects.texture != 0.0
+        || (!v3 && s.detail.sharpen_amount != 0.0)
         || local_any(|a| a.texture)
+        || (!v3 && local_any(|a| a.sharpness))
         || local_any(|a| a.noise)
-        || (!pixel_sharpen(s) && (s.detail.sharpen_amount != 0.0 || local_any(|a| a.sharpness)))
         || s.masks.iter().filter(live).any(|m| m.adjust.defringe > 0.0))
     .then(|| texture_sigma(px_per_long));
     let dark = (s.effects.dehaze != 0.0 || local_any(|a| a.dehaze)).then(|| (0.02 * ppl).max(1.0));
     let chroma = (local_any(|a| a.moire) || s.masks.iter().filter(live).any(|m| m.adjust.noise > 0.0)).then(|| (CHROMA_SIGMA * ppl).max(1.0));
     let base_detail = if base.is_some() { tone_base_detail(s, px_per_long) } else { 0 };
-    // V1/V2 keep their texture-band sharpening; only V3 requests the pixel-scale plane.
-    let sharpen_raw = sharpen_sigma_raw(s, px_per_long, native_long);
-    let sharpen = (pixel_sharpen(s) && sharpen_gain(sharpen_raw) > 0.0 && (s.detail.sharpen_amount != 0.0 || local_any(|a| a.sharpness)))
-        .then(|| sharpen_sigma(sharpen_raw));
     PlaneSigmas { base, base_detail, clarity, texture, sharpen, dark, chroma }
 }
 
@@ -1162,6 +1155,23 @@ mod tests {
         assert!((luminance_2020(c) - 0.3).abs() < 0.01);
     }
 
+    /// LightCraft's macOS Colour white balance, set in Kelvin, on a raw edited on the relative scale here: with
+    /// `kelvin_as_shot` it renders as shot instead of reading 4 000 K as a relative white (a deep blue cast).
+    #[test]
+    fn kelvin_as_shot_renders_a_kelvin_white_as_shot_on_a_relative_source() {
+        let wb = craft_develop_model::WhiteBalance { mode: WbMode::Custom, temp: 4000.0, tint: 0.0, scale: WbScale::Kelvin };
+        let mut s = DevelopSettings { wb, ..Default::default() };
+        let info = WbSource { raw: true, as_shot_temp: 5200.0, as_shot_tint: 3.0, relative_wb: true, ..Default::default() };
+        assert_eq!(effective_wb(&info, &s), (4000.0, 0.0), "off by default");
+        assert!(wb_matrix_for(&info, &s).is_some());
+        let on = WbSource { kelvin_as_shot: true, ..info };
+        assert_eq!(effective_wb(&on, &s), (5200.0, 3.0));
+        assert!(wb_matrix_for(&on, &s).is_none(), "as shot: no white-balance matrix");
+        // a white on the relative scale is read as before
+        s.wb.scale = WbScale::Legacy;
+        assert_eq!(effective_wb(&on, &s), (4000.0, 0.0));
+    }
+
     #[test]
     fn process_v10_uses_checked_wb() {
         let mut s = DevelopSettings::default();
@@ -1183,17 +1193,17 @@ mod tests {
             adjust: craft_develop_model::LocalAdjustments { highlights: 40.0, ..Default::default() },
             ..Default::default()
         });
-        assert!(plane_sigmas(&s, 2000.0, 2000.0, Quality::Full).base.is_none());
+        assert!(plane_sigmas(&s, 2000.0, 1.0, Quality::Full).base.is_none());
         s.masks[0].visible = true;
         s.masks[0].components.clear();
-        assert!(plane_sigmas(&s, 2000.0, 2000.0, Quality::Full).base.is_none());
+        assert!(plane_sigmas(&s, 2000.0, 1.0, Quality::Full).base.is_none());
         s.masks[0].components.push(MaskComponent {
             name: None,
             op: MaskOp::Add,
             invert: false,
             shape: MaskShape::Linear { start: Point::new(0.0, 0.0), end: Point::new(1.0, 0.0) },
         });
-        assert!(plane_sigmas(&s, 2000.0, 2000.0, Quality::Full).base.is_some());
+        assert!(plane_sigmas(&s, 2000.0, 1.0, Quality::Full).base.is_some());
     }
 
     #[test]

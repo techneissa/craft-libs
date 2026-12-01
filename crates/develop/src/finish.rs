@@ -1,4 +1,4 @@
-//! Pure-Rust finishing-stage helpers: sharpening masks/limits, vignette parameters, value film
+//! Pure-Rust finishing-stage helpers: sharpening masks and gains, vignette parameters, value film
 //! grain, gamut mapping, and curve saturation refinement.
 
 use craft_develop_model::{DevelopSettings, VignetteStyle};
@@ -9,37 +9,39 @@ fn smooth(e0: f32, e1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// How much of the sharpening a pixel gets (`0..1`) under Masking `masking` (`0..1`), from its
-/// fine detail `det` (log luminance minus its texture blur): `1` everywhere at `0`, only stronger
-/// edges as it rises.
+/// How much of the sharpening a pixel gets (0..1) under Masking `masking` (0..1), from its fine
+/// detail `det` (log luminance minus its sharpening band): 1 everywhere at 0, only stronger edges
+/// as it rises. LightCraft's GPU kernel (`finish.wgsl`) computes the same; Alt-drag on Masking shows it.
+/// `v3`: process V3's pixel-scale band, whose edges are a few hundredths of an EV, so the mask's range is a third of
+/// V1 / V2's.
 #[inline]
-pub fn sharpen_mask_weight(masking: f32, det: f32) -> f32 {
-    if masking > 0.0 { smooth(masking * 0.25, masking * 0.25 + 0.15, det.abs()) } else { 1.0 }
+pub fn sharpen_mask_weight(masking: f32, det: f32, v3: bool) -> f32 {
+    let (start, span) = if v3 { (0.08, 0.08) } else { (0.25, 0.15) };
+    if masking > 0.0 { smooth(masking * start, masking * start + span, det.abs()) } else { 1.0 }
 }
 
-/// Masking weight for the V3 pixel-scale sharpening band, also used by its Alt-drag preview.
-#[inline]
-pub fn pixel_sharpen_mask_weight(masking: f32, det: f32) -> f32 {
-    if masking > 0.0 { smooth(masking * 0.1, masking * 0.1 + 0.06, det.abs()) } else { 1.0 }
+/// Process V3 sharpening gain at Radius 1 and below (V1 / V2: 1.3).
+pub const SHARPEN_GAIN_V3: f32 = 2.4;
+
+/// Process V3 sharpening gain at Radius `radius`: [`SHARPEN_GAIN_V3`] up to Radius 1, then falling as `Radius^-0.7`
+/// (a wider band already moves an edge further per unit of gain and its halo is wider, so the gain gives way and
+/// Radius 3 stays strong without blowing a bright band). LightCraft's WGSL kernel reads it as `SHARPEN_GAIN`.
+pub fn sharpen_gain(radius: f64) -> f32 {
+    let r = if radius.is_finite() { radius.clamp(0.1, 10.0) as f32 } else { 1.0 };
+    SHARPEN_GAIN_V3 * r.max(1.0).powf(-0.7)
 }
 
-/// Gain of the sharpening detail term (per unit of `Amount / 150`), in stops of luminance per stop of detail.
-pub const SHARPEN_GAIN: f32 = 7.0;
+/// Band detail (EV) below which only the Detail slider's share counts, and above which it all counts (the band is
+/// pixel-scale, so an edge of a real photo is a few hundredths of an EV from its blur). The WGSL kernel repeats them.
+pub const SHARPEN_MIX_LO: f32 = 0.03;
+pub const SHARPEN_MIX_HI: f32 = 0.15;
 
-/// Soft-clip limit (stops) of the sharpening detail term for Detail `0..=100`: `0.03` stops (large
-/// edge detail is flattened so halos stay small) up to `1.5` stops (practically linear).
-pub fn sharpen_limit(detail: f64) -> f32 {
-    let d = (detail / 100.0).clamp(0.0, 1.0) as f32;
-    0.03 * 50f32.powf(d)
-}
-
-/// The sharpening boost (stops) for pixel-scale detail `det` (log luminance minus its blur at the
-/// sharpen radius): linear for small detail, soft-clipped at `limit`, and gated by the Masking edge
-/// mask (`mask` = Masking / 100) so flat areas and noise can be left alone.
+/// Process V3: the share of the band detail `detail` (log2 luminance minus its fine blur) that sharpening
+/// boosts. Edges (more than [`SHARPEN_MIX_HI`] EV from their blur) always count; finer, noise-sized detail only as
+/// much as the Detail slider (0..1) allows, so a low Detail sharpens edges without raising the noise.
 #[inline]
-pub fn sharpen_term(det: f32, limit: f32, mask: f32) -> f32 {
-    let m = pixel_sharpen_mask_weight(mask, det);
-    SHARPEN_GAIN * m * det / (1.0 + det.abs() / limit)
+pub fn sharpen_mix(sharpen_detail: f32, detail: f32) -> f32 {
+    sharpen_detail + (1.0 - sharpen_detail) * smooth(SHARPEN_MIX_LO, SHARPEN_MIX_HI, detail.abs())
 }
 
 /// Vignette (post-crop) parameters.
@@ -167,16 +169,16 @@ mod tests {
 
     #[test]
     fn sharpen_helpers_behave_smoothly_and_bound_detail() {
-        assert_eq!(sharpen_mask_weight(0.0, 0.0), 1.0);
-        assert_eq!(pixel_sharpen_mask_weight(0.0, 0.0), 1.0);
-        assert_eq!(sharpen_mask_weight(0.8, 0.0), 0.0);
-        assert!(sharpen_mask_weight(0.8, 1.0) == 1.0);
-        assert!((sharpen_limit(0.0) - 0.03).abs() < 1e-6);
-        assert!((sharpen_limit(100.0) - 1.5).abs() < 1e-4);
-        let lim = sharpen_limit(50.0);
-        assert!(sharpen_term(0.0, lim, 0.0) == 0.0);
-        assert!(sharpen_term(10.0, lim, 0.0) < SHARPEN_GAIN * lim);
-        assert!(sharpen_term(0.1, lim, 0.0) > 0.0);
+        for v3 in [false, true] {
+            assert_eq!(sharpen_mask_weight(0.0, 0.0, v3), 1.0);
+            assert_eq!(sharpen_mask_weight(0.8, 0.0, v3), 0.0);
+            assert!(sharpen_mask_weight(0.8, 1.0, v3) == 1.0);
+        }
+        // V3's mask opens on finer edges than V1 / V2's
+        assert!(sharpen_mask_weight(0.5, 0.1, true) > sharpen_mask_weight(0.5, 0.1, false));
+        // the gain gives way past Radius 1 and edges always count, whatever Detail
+        assert!(sharpen_gain(3.0) < sharpen_gain(1.0) && sharpen_gain(0.5) == sharpen_gain(1.0));
+        assert!((sharpen_mix(0.0, 1.0) - 1.0).abs() < 1e-6 && sharpen_mix(0.0, 0.0) == 0.0);
     }
 
     #[test]
